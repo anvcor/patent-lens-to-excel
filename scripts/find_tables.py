@@ -7,7 +7,7 @@
 只依赖 poppler 的 pdftoppm，纯标准库解析 PGM，无需 numpy/pillow。
 119 页 30dpi 全本扫描约 5 秒，替代 pdftoppm -r40 + montage + 3~4 次视觉读联系表。
 """
-import sys, os, glob, argparse, subprocess, tempfile
+import sys, os, glob, argparse, atexit, shutil, subprocess, tempfile
 
 def read_pgm(path):
     """读 P5 二进制 PGM，返回 (w, h, bytes)。pdftoppm -gray 的输出就是它。"""
@@ -29,6 +29,7 @@ def read_pgm(path):
 
 def scan(pdf, dpi=30, thresh=128, fill=0.35):
     d = tempfile.mkdtemp()
+    atexit.register(shutil.rmtree, d, ignore_errors=True)    # 中途报错时 os.remove 走不到，退出时兜底删
     subprocess.run(['pdftoppm', '-r', str(dpi), '-gray', pdf, os.path.join(d, 'p')], check=True)
     rows = []
     for f in sorted(glob.glob(os.path.join(d, 'p-*.pgm'))):
@@ -81,6 +82,7 @@ def locate(pdf, pat, dpi=300):
     现在一次跑完。美国专利是双栏的，日系是单栏，靠列墨色自动判。"""
     import re, subprocess, tempfile, os
     d = tempfile.mkdtemp()
+    atexit.register(shutil.rmtree, d, ignore_errors=True)    # 300dpi 整页 PGM，退出即删
     txt = os.path.join(d, 'p.txt')
     subprocess.run(['pdftotext', '-layout', pdf, txt], check=True)
     pages = open(txt, encoding='utf-8', errors='replace').read().split('\f')

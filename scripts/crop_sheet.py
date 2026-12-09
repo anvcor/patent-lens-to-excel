@@ -6,7 +6,7 @@
 页码:起始y:高度（y 按 300dpi 的像素）。每张输出宽 1500、最高 2000px —— 这是 Read 不降采样的上限，
 超过就自动切成 t1 / t2 …，保证 5 位小数不被糊掉。只依赖 poppler + ImageMagick。
 """
-import os, argparse, subprocess, tempfile
+import os, argparse, atexit, shutil, subprocess, tempfile
 W, HMAX = 1500, 2000
 
 def ident(path):
@@ -21,6 +21,7 @@ def main():
     ap.add_argument('--panels', nargs='+', required=True, help='page:y:h')
     a = ap.parse_args()
     d = tempfile.mkdtemp()
+    atexit.register(shutil.rmtree, d, ignore_errors=True)    # 整页 PNG 和条带只是中间产物，退出即删
     for p in sorted({int(s.split(':')[0]) for s in a.panels}):
         subprocess.run(['pdftoppm', '-r', str(a.dpi), '-png', '-f', str(p), '-l', str(p),
                         a.pdf, os.path.join(d, 'p%d' % p)], check=True)

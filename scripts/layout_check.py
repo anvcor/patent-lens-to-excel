@@ -13,7 +13,7 @@
 
 自动读数会被标注文字、引出线、群括号干扰，**以看图为准**，不要盲信数字。
 """
-import os, json, argparse, subprocess, tempfile
+import os, json, argparse, atexit, shutil, subprocess, tempfile
 
 
 
@@ -119,6 +119,7 @@ def main():
     ztot = z
 
     d = tempfile.mkdtemp()
+    atexit.register(shutil.rmtree, d, ignore_errors=True)    # 整页 PGM 和 r.pgm 用完即删（im_draw 在退出前已读完）
     subprocess.run(['pdftoppm', '-r', str(a.dpi), '-gray', '-f', str(a.page), '-l', str(a.page),
                     a.pdf, os.path.join(d, 'p')], check=True)
     src = os.path.join(d, [f for f in os.listdir(d) if f.startswith('p')][0])

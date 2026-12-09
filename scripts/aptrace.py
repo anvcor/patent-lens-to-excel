@@ -29,7 +29,7 @@
 配套：量完务必再跑一次 apcap.py —— 逐面口径全固定以后 Zemax 不再替你查相邻面撞不撞，
 强弯月/强非球面的相邻两面在大半径处会反向弯、空气间隙边缘厚度变成负的。
 """
-import argparse, json, os, subprocess, sys, tempfile
+import argparse, atexit, json, os, shutil, subprocess, sys, tempfile
 from math import sqrt
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -93,6 +93,7 @@ def main():
     R, D, N, ids, z, zimg = geom(emb, spec)
 
     td = tempfile.mkdtemp()
+    atexit.register(shutil.rmtree, td, ignore_errors=True)   # 每次约 50 MB 的 PGM，不删会在 Temp 越堆越多
     subprocess.run('pdftoppm -r %d -gray -f %d -l %d %s %s/p'
                    % (a.dpi, a.page, a.page, a.pdf, td), shell=True, check=True)
     src = [f for f in os.listdir(td) if f.endswith('.pgm')][0]

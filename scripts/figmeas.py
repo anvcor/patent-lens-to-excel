@@ -16,7 +16,7 @@
    （没有平台时用连续性滤波后的极大值），再取两侧的较小者 —— 污染只会往外加东西，
    不会往内减，所以 min 是安全的。半径上限按该元件的近轴 |边缘光线|+|主光线| 的 1.2 倍卡。
 """
-import os, sys, json, math, argparse, subprocess, tempfile
+import os, sys, json, math, argparse, atexit, shutil, subprocess, tempfile
 
 
 def read_pgm(path):
@@ -194,6 +194,7 @@ def main():
     R, D, N, ids, z, zimg = geom(emb, spec)
 
     td = tempfile.mkdtemp()
+    atexit.register(shutil.rmtree, td, ignore_errors=True)   # 每次约 50 MB 的 PGM，不删会在 Temp 越堆越多
     subprocess.run('pdftoppm -r %d -gray -f %d -l %d %s %s/p' % (a.dpi, a.page, a.page, a.pdf, td),
                    shell=True, check=True)
     src = [f for f in os.listdir(td) if f.endswith('.pgm')][0]
