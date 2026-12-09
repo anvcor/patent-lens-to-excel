@@ -1,5 +1,11 @@
 [
 {
+"patent": "CN122469500",
+"example": "Example01P",
+"tale": "",
+"product": "7Artisans 135mm f1.8 Max"
+},
+{
 "patent": "CN216526482",
 "example": "Example01P",
 "tale": "",
@@ -1482,6 +1488,12 @@
 "product": "Fujifilm Fujinon 23mm F2.0 Super EBC (X100F)"
 },
 {
+"patent": "US20060007561",
+"example": "Example01P",
+"tale": "",
+"product": "Fujifilm Fujinon 24mm F1.9 Super EBC (Natura S)"
+},
+{
 "patent": "US20250362482",
 "example": "Example05P",
 "tale": "",
@@ -1938,6 +1950,12 @@
 "product": "Fujifilm X-Fujinon-SW 24mm f2.8 DM EBC"
 },
 {
+"patent": "US000528155",
+"example": "Example01P",
+"tale": "",
+"product": "Goertz Double Anastigmat 240mm F8"
+},
+{
 "patent": "DE00074437",
 "example": "Example01P",
 "tale": "",
@@ -2076,6 +2094,12 @@
 "product": "Kinoptik Tegea 9.8mm f/1.8"
 },
 {
+"patent": "RU2726264",
+"example": "Example01P",
+"tale": "",
+"product": "KMZ Zenithar 50mm f/0.95"
+},
+{
 "patent": "US002983193",
 "example": "Example01P",
 "tale": "",
@@ -2170,6 +2194,12 @@
 "example": "Example02P",
 "tale": "",
 "product": "Konica Minolta 28mm F3.5 MC W Rokkor v2"
+},
+{
+"patent": "US004239340",
+"example": "Example04P",
+"tale": "",
+"product": "Konica Minolta 2X Tele Converter 300-S MD"
 },
 {
 "patent": "US005249079",
@@ -5982,6 +6012,12 @@
 "product": "Samyang 50mm F1.4 AS UMC"
 },
 {
+"patent": "KR1020170053558",
+"example": "Example03P",
+"tale": "",
+"product": "Samyang AF 14mm F2.8 EF"
+},
+{
 "patent": "KR1020170053557",
 "example": "Example01P",
 "tale": "",
@@ -6334,6 +6370,12 @@
 "example": "Example01P",
 "tale": "",
 "product": "Sigma 18-50mm F2.8-4.5 DC OS HSM"
+},
+{
+"patent": "CN123176998",
+"example": "Example01P",
+"tale": "",
+"product": "Sigma 20-200mm F3.5-6.3 DG C"
 },
 {
 "patent": "JP2019-117419",
@@ -6945,7 +6987,7 @@
 "patent": "US006437923",
 "example": "Example01P",
 "tale": "",
-"product": "Tamron AF 28-200mm F3.8-5.6 Aspherical 71D"
+"product": "Tamron AF 28-200mm F3.8-5.6 XR Di Aspherical [IF] MACRO A03 A03S A031"
 },
 {
 "patent": "US20030156333",
@@ -6964,6 +7006,12 @@
 "example": "Example04P",
 "tale": "",
 "product": "Tamron SP 24-70mm F/2.8 Di VC USD"
+},
+{
+"patent": "JP1980-036863",
+"example": "Example01P",
+"tale": "",
+"product": "Tamron SP 300mm F5.6 54B"
 },
 {
 "patent": "US008867144",
@@ -7156,6 +7204,12 @@
 "example": "Example01P",
 "tale": "",
 "product": "Viltrox MF 20mm F1.8 FE"
+},
+{
+"patent": "US004258980",
+"example": "Example01P",
+"tale": "",
+"product": "Vivitar 24mm f2 Compact"
 },
 {
 "patent": "US004258980",
