@@ -53,6 +53,17 @@ def cat_dirs(extra):
     d.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets', 'glass'))
     return d
 
+ZEMAX_GLASSCAT = [r'E:\Documents\Zemax\Glasscat', os.path.expanduser(r'~\Documents\Zemax\Glasscat')]
+def alt_cats(vend, extra):
+    seen, out = set(), []
+    for d in cat_dirs(extra) + ZEMAX_GLASSCAT:
+        if not os.path.isdir(d): continue
+        for fn in sorted(os.listdir(d), reverse=True):          # 新版本在前
+            stem, ext = os.path.splitext(fn)
+            if ext.lower() == '.agf' and stem.upper().startswith(vend) and stem.upper() not in seen:
+                seen.add(stem.upper()); out.append((os.path.join(d, fn), stem))
+    return out
+
 CATS = {}
 def vendor_cat(vend, extra):
     if vend in CATS: return CATS[vend]
@@ -125,7 +136,7 @@ def parse(lines):
                 p = t.split()
                 if len(p) == 2 and p[1].isdigit(): nz = int(p[1]); continue
                 if p[1] == 'TIT': continue
-                if p[1] in ('THI', 'THC', 'VUY', 'VLY', 'VUX', 'VLX', 'WTF'):
+                if p[1] in ('THI', 'THC', 'VUY', 'VLY', 'VUX', 'VLX', 'WTF', 'YAN', 'XAN', 'YRI', 'XRI'):
                     zoo[' '.join(p[1:3])] = p[3:]
                 else:
                     zoo[p[1]] = p[2:]
@@ -137,7 +148,7 @@ def parse(lines):
                 if t.split()[0] not in ('UID', 'DER', 'RDM;LEN', 'GO', 'INI'): extras.append(t)
                 continue
             k = t.split()[0]
-            if k in ('FNO','EPD','DIM','WL','REF','WTW','XRI','YRI','WTF','VUX','VLX','VUY','VLY','TITLE','DOR'):
+            if k in ('FNO','EPD','DIM','WL','REF','WTW','XRI','YRI','XAN','YAN','WTF','VUX','VLX','VUY','VLY','TITLE','DOR'):
                 hdr[k] = t[len(k):].strip()
             continue
         if cur is None: continue                          # 面属性
@@ -197,7 +208,38 @@ def num(x, f='%.15G'): return f % x
 
 def build(seq, args):
     hdr, S, zoo, nz, extras = parse(read_seq(seq))
-    yfl = [float(x) for x in hdr['YRI'].split()]
+    # 视场：YRI 实际像高 → FTYP 3；YAN 物方角度(度) → FTYP 0（2026-11-18 加，超广角凸轮用角度视场）
+    fkey = 'YRI' if 'YRI' in hdr else ('YAN' if 'YAN' in hdr else None)
+    if fkey is None: sys.exit('!! .seq 视场既不是 YRI 也不是 YAN（YOB/YIM 等暂不支持）')
+    ftyp = 3 if fkey == 'YRI' else 0
+    yfl = [float(x) for x in hdr[fkey].split()]
+    yri_cfg = {}
+    if fkey == 'YAN' and args.yri:
+        # --yri：角度视场导出成实像高视场（lens-bench / catalog 口径）。CODE V 侧的 YAN 是按这些像高换算的，
+        # 同一根主光线，渐晕系数原样沿用；ZOO YAN 逐结构角度不再写（像高各结构相同）。
+        if args.yri.lower().endswith('.zmx'):
+            # --yri <catalog.zmx>：照该 zmx 自己的视场像高（专利 Y′，不一定是 21.64），按大小顺序对上 seq 的视场
+            zt = open(args.yri, encoding='latin-1', errors='ignore').read().splitlines()
+            ft = [l for l in zt if l.startswith('FTYP')][0].split()
+            if ft[1] != '3': sys.exit('!! %s 不是实像高视场（FTYP %s）' % (args.yri, ft[1]))
+            nfz = int(ft[3]); zv = [float(x) for x in [l for l in zt if l.startswith('YFLN')][0].split()[1:1+nfz]]
+            if nfz != len(yfl): sys.exit('!! %s 有 %d 个视场，seq 有 %d 个' % (args.yri, nfz, len(yfl)))
+            rk = sorted(range(len(yfl)), key=lambda k: abs(yfl[k])); zs = sorted(zv, key=abs)
+            hv = [0.0]*len(yfl)
+            for r, k in enumerate(rk): hv[k] = zs[r]
+            # catalog 的 MCE YFIE（像高随组态变化，如 RF 24-240 W 端 Y′ 19.00）→ 按同样的大小顺序映射到 seq 视场
+            crk = sorted(range(nfz), key=lambda q: abs(zv[q]))           # catalog 视场按 |像高| 排名
+            c2s = {crk[r] + 1: rk[r] for r in range(nfz)}                  # catalog 视场号(1起) → seq 视场下标
+            for l in zt:
+                if l.startswith('YFIE'):
+                    q = l.split(); fi, cf, val = int(q[1]), int(q[2]), float(q[3])
+                    yri_cfg.setdefault(c2s[fi], {})[cf] = val
+        else:
+            hv = [float(x) for x in args.yri.split(',')]
+        if len(hv) == 1:
+            hv = [hv[0] * k / (len(yfl) - 1) for k in range(len(yfl))]
+        if len(hv) != len(yfl): sys.exit('!! --yri 给了 %d 个像高，seq 有 %d 个视场' % (len(hv), len(yfl)))
+        yfl, fkey, ftyp = hv, 'YRI', 3
     wtf = [float(x) for x in hdr.get('WTF', ' '.join(['1']*len(yfl))).split()]
     wl  = [float(x) for x in hdr['WL'].split()]
     wtw = [float(x) for x in hdr.get('WTW', ' '.join(['1']*len(wl))).split()]
@@ -226,6 +268,15 @@ def build(seq, args):
                 if name and name not in gcat: gcat.append(name)
                 used[cv] = (k, v[0], v[1])
                 return k, v[0], v[1]
+        # 主目录里没有（如 OHARA 现行目录已删的 S-LAM52）→ 依次找同厂家的其它 .AGF（含 Zemax Glasscat 里的 OHARA_240131 等旧版）
+        for altp, astem in alt_cats(vend.upper(), args.glassdir):
+            acat = load_cat(altp)
+            for k, v in acat.items():
+                if key(k) == key(nm):
+                    if astem not in gcat: gcat.append(astem)
+                    used[cv] = (k, v[0], v[1])
+                    notes.append('%s 不在主目录，取自 %s（GCAT 已加）' % (k, astem))
+                    return k, v[0], v[1]
         sys.exit('!! %s 目录里找不到牌号 %s（先把该厂家的 .AGF 放进 assets/glass 或 PATENT_GLASS_DIR）' % (vend, nm))
 
     L = []; a = L.append
@@ -248,7 +299,7 @@ def build(seq, args):
     a('GCAT ' + ' '.join(gcat))
     a('RAIM 0 %d 1 1 0 0 0 0 0 1' % args.raim)
     a('PUSH 0 0 0 0 0 0'); a('SDMA 0 1 0'); a('OMMA 1 1')
-    a('FTYP 3 0 %d %d 0 0 0 %d' % (nf, len(wl), nf))
+    a('FTYP %d 0 %d %d 0 0 0 %d' % (ftyp, nf, len(wl), nf))
     pad = lambda v, m=12: list(v) + [0.0]*(m-len(v))
     a('XFLN ' + ' '.join(num(x) for x in pad([0.0]*nf)))
     a('YFLN ' + ' '.join(num(yfl[i]) for i in order) + ' 0 0')
@@ -358,6 +409,16 @@ def build(seq, args):
                 v = float(zoo[k][c-1])
                 a(ml('THIC', sn, c, 1e10 if (sn == 0 and v > 1e9) else v))
         for n_, j in enumerate(order, 1):
+            if j in yri_cfg:                       # --yri <catalog.zmx> 带来的逐结构像高
+                for c in range(1, nz+1): a(ml('YFIE', n_, c, yri_cfg[j].get(c, yfl[j])))
+                continue_field = True
+            else:
+                continue_field = False
+            zk = '%s F%d' % (fkey, j+1)            # ZOO YAN/YRI F<j>：逐结构视场值 → MCE YFIE
+            if zk in zoo and not continue_field:
+                fv = [float(x) for x in zoo[zk]]
+                if any(abs(x - fv[0]) > 1e-12 for x in fv) or abs(fv[0] - yfl[j]) > 1e-12:
+                    for c in range(1, nz+1): a(ml('YFIE', n_, c, fv[c-1]))
             for op, ix in (('FVDY', 0), ('FVCY', 1), ('FVCX', 2)):
                 vals = [vg(c, j)[ix] for c in range(1, nz+1)]
                 if all(abs(x) < 1e-12 for x in vals): continue
@@ -371,6 +432,9 @@ def build(seq, args):
         elif 'EPD' in hdr and 'EPD' in zoo:
             for c in range(1, nz+1):
                 a(ml('APER', 0, c, float(zoo['EPD'][c-1])))
+        if fkey == 'YAN' and any(float(v) < 1e9 for v in zoo.get('THI S0', [])):
+            notes.append('角度视场 + 有限物距结构：Zemax 的角度按近轴入瞳定物点，CODE V 按实际主光线角度，'
+                         '超广角近距结构像高会对不上（11-24 W 0.06x：Zemax 20.52 vs CODE V 21.64）。要精确就改用 YRI/像高视场。')
         # 末尾不写 `CONF 1`：.zmx 里 CONF 行是评价函数操作数，写在这会变成 MFE 里多出来的一个 CONF
 
     out = args.out or os.path.splitext(seq)[0] + '.zmx'
@@ -418,5 +482,7 @@ if __name__ == '__main__':
     ap.add_argument('--reverse-fields', action='store_true', help='视场倒成 Zemax 习惯（最大视场在前）')
     ap.add_argument('--raim', type=int, default=2, help='Ray Aiming 0=Off 1=Paraxial 2=Real（默认 2）')
     ap.add_argument('--no-clap', action='store_true', help='CIR 只写 DIAM，不写挡光的 CLAP')
+    ap.add_argument('--yri', help='seq 是角度视场 YAN 时，导出成实像高视场 FTYP 3：给原 catalog.zmx 路径（推荐，照它的'
+                    '专利 Y′ 视场），或最大像高（按像高等分），或逗号分隔的每个视场像高。lens-bench 用像高口径（2026-11-18）')
     args = ap.parse_args()
     build(args.seq, args)
