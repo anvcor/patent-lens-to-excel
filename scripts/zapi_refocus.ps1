@@ -69,7 +69,7 @@ function PeakShift([int]$c) {
   try {
     $an = $sys.Analyses.New_Analysis([ZOSAPI.Analysis.AnalysisIDM]::FftThroughFocusMtf)
     $st = $an.GetSettings()
-    $st.Frequency = $Freq; $st.DeltaFocus = 0.1; $st.NumberOfSteps = 81
+    $st.Frequency = $Freq; $st.DeltaFocus = 0.02; $st.NumberOfSteps = 81   # step 20 um, +-0.8 mm (0.1 = +-4 mm gave 2.5 um-quantized / aborted readbacks)
     $null = $st.Field.SetFieldNumber($axf); $null = $st.Wavelength.UseAllWavelengths()
     $null = $an.ApplyAndWaitForCompletion()
     $res = $an.GetResults()
