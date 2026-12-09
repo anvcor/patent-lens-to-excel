@@ -1636,6 +1636,7 @@ FVDY   1   1 0.1263 0 0 0 1 1 1 0 0
 | `apcap.py` / `clearance.py` | 「全行程最小间隔」只读结构里存着的键，key_after / key_last（由 sum 算）漏掉 —— RF800 D16 真最小 11.43 却按 32.21 查 | 结构值走 `vignet.cfg_dmap` 补齐 |
 | **`make_zmx.py` / `make_seq.py`** | **focus2 整个嵌在 focus 的区间里**（US5315441A：focus D2/D20，focus2 D11/D17）时，外层位置解长度只加了定值厚度，漏掉 focus2 的守恒和（TOLE 2 少 5.3）；make_seq 另有 `_si()` 计数器被 `and` 短路跳过变量面，D11 后的 STO 编成 11，OAL S11..18 漏了光阑后 7.75 | `make_zmx.nested_focus_sum()`（两边共用，部分重叠直接报错）；make_seq 先整体编号再求和 |
 | **`make_zmx.py` / `make_seq.py` / `lensmath.py`** | **光阑是 spec 里插入的独立 `"STO"` 行**（专利没给光阑编号，US3663095 Ex2：R19=R20=∞ 间隙里插光阑）时，其后真实面号比专利标签大 1；`var_before` 按标签写 29，MCE 的 `THIC 29` 动到 L13 厚度而不是后焦（refocus NaN）；make_seq 的面号按标签计数，`ZOO THI/THC` 标到 S29，手改 var_before=30 后 `ZOO THC S30` 又成 100 | 面号一律按顺序数（不看 i 标签）；`make_zmx.focus_resolved()` 由 key_before / key_after / key_last 反查真实面号，make_zmx / make_seq / lensmath / refocus_merge 共用，spec 里写的数不同就提示并以 key 为准（lensmath --write 回写） |
+| `zapi_vigfit.ps1` | Set Vignetting 给轴上视场 ~1% 假渐晕（VDX 也非零），PWFN≠APER（US5315441A INF 1.4337 vs 1.41） | Set Vignetting 后轴上视场归零，真被挡再由 ±1 循环收 |
 | `lensmath.py` | 变焦 `include_near` 且一个位置有多个近距态时，全部叫「… MFD」重名（fno_patent / wfno_override 按名字查会串）；`near_d0_printed` 印到每个近距态上；t 步进累加浮点把正好 0.10 的间隔判出界 | 只有最后一个近距态叫 MFD、其余用专利状态名；整数步进 + 二分到 0.10 |
 
 ## 出口三（反向）：CODE V `.seq` → Zemax `.zmx`（`seq2zmx.py`）

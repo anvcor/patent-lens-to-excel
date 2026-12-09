@@ -81,7 +81,16 @@ for ($c = 1; $c -le $ncfg; $c++) {
   # 默认先用 OpticStudio 自己的 Set Vignetting 定边界（按真实光阑瞄准、用全部固定口径，正好压在边上），
   # 再往里收到 ±1 四条都过 —— 结果与 vignet.py 的近似无关，既不切多也不切少。
   # -NoSetVig：从文件里的渐晕（vignet.py 解的）出发只收不放（想对照脚本模型时用）。
-  if (-not $CheckOnly -and -not $NoSetVig) { $FLD.SetVignetting(); $log += "SetVig" }
+  if (-not $CheckOnly -and -not $NoSetVig) {
+    $FLD.SetVignetting(); $log += "SetVig"
+    # 轴上视场：Set Vignetting 会给出 ~1% 的假渐晕（连 VDX 都非零，旋转对称下纯属数值噪声），
+    # Paraxial Working F/# 下这会让 PWFN≠APER（US5315441A INF：1.4337 vs 1.41）。归零，
+    # 真被挡的话下面的 ±1 循环照样会收、并记进日志。
+    for ($fi = 1; $fi -le $nfld; $fi++) {
+      $fd = $FLD.GetField($fi)
+      if ($fd.X -eq 0 -and $fd.Y -eq 0) { $fd.VDX = 0; $fd.VDY = 0; $fd.VCX = 0; $fd.VCY = 0 }
+    }
+  }
   for ($fi = 1; $fi -le $nfld; $fi++) {
     $fd = $FLD.GetField($fi)
     $it = 0
