@@ -173,6 +173,14 @@ python tools/build_skill.py                # → E:\Download\patent-lens-to-exce
 
 ## 10. 变更记录
 
+- **2026-10-07**：**对焦面号改为真实面号**。spec 插了独立 `"STO"` 行（专利没给光阑编号）时，其后专利标签比 .zmx/.seq 面号小 1：
+  US3663095 Ex2 `var_before` 按标签写 29 → MCE `THIC 29` 动到 L13 厚度（refocus NaN），make_seq 的 `ZOO THC` 也标错面。
+  新增 `make_zmx.key_surf()` / `focus_resolved()`（由 key_* 反查顺序面号），make_zmx（TOLE / MCE / 位置解长度 / mce_extra）、
+  make_seq（S 号、OAL、ZOO THI/THC）、lensmath（链式三段的 zpos 切片，--write 回写）、refocus_merge 全部改用它；删掉按标签计数的 `_idx` / `_si`。
+  验证：US3663095 用原始 var_before=29 重出，.seq 与手改交付件逐字节相同、.zmx MCE 为 `THIC 30`；
+  回归 9 个 spec + EF35（链式）+ Z24 f/1.8（链式）+ US5315441A（嵌套）新旧 make_zmx / make_seq（含 --no-oal）/ lensmath 输出全部逐字节相同。
+  扫 patent_specs 另有 18 个目录的中间 spec 带同类错号（JP1973-071634、US3622227 等），已交付的 .zmx 都已是正确面号。
+
 - **2026-09-25**：`lensmath` Offset 基准重写为 `offset_base()`（按厂家顺序 / 球面件不用模压料 / 窗口外色散优先 / 停产无铅可用），
   `best()` 加 `mold_ok`（按元件排除模压料）；新增可选面字段 `pgf`。TS-E24 II 面7/18/19 → S-BSM4 / S-BAL3 / S-LAH60V。
   回归 10 个 spec + 另 9 个带 Offset 解的历史 spec（按各自真实厂家顺序）旧/新逐面比对：只有无等效面的 Offset 基准变（EFL 逐位不变），基准始终留在首选厂家内。

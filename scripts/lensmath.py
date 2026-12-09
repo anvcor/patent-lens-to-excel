@@ -628,7 +628,19 @@ def main():
             print('            → Offset 解：基准 %-18s nd=%.5f νd=%.4f  Nd offset %+.5f  Vd offset %+.4f  [%s]'
                   % (go['base'], go['base_nd'], go['base_vd'], go['d_nd'], go['d_vd'], how))
     # ---- 近轴 ----
-    zx = spec.get('zmx', {}); fc = zx.get('focus', {})
+    zx = spec.get('zmx', {})
+    # var_before / var_after 统一成真实面号（由 key_* 反查；插了 "STO" 行时专利标签差 1），
+    # --write 时写回 spec，下游 make_zmx / make_seq / refocus_merge 拿到的就是同一套面号。
+    if not zx.get('zoom') and (zx.get('focus') or zx.get('mce_extra')):
+        from make_zmx import focus_resolved
+        _f1, _f2, _mx = focus_resolved(zx, emb)
+        if a.write:
+            if _f1: zx['focus'] = _f1
+            if _f2: zx['focus2'] = _f2
+            if zx.get('mce_extra'): zx['mce_extra'] = _mx
+        else:
+            zx = dict(zx, focus=_f1, focus2=_f2)
+    fc = zx.get('focus', {}) or {}
     st = emb.get('states', [None])[0]
     def expand(state, dmapover=None):
         out = []

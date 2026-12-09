@@ -130,8 +130,9 @@ def build(spec, emb, title, gmode):
     st = (emb.get('states') or [None])[0]
     surfs = [s for s in emb['surfaces'] if s['i'] != 'IMG']
     asp = {str(a['surface']).replace('面', ''): a for a in emb.get('aspheric', [])}
-    # CODE V 的面号与 Zemax 的面号是同一套（都从物面后第 1 面起顺数，光阑也占一号），
-    # 所以 zmx.focus 里的 var_before/var_after 可以直接当 S 号用，不需要再映射。
+    # CODE V 的面号与 Zemax 的面号是同一套（都从物面后第 1 面起顺数，光阑也占一号）。
+    # ★ 但都不是面上的 i 标签：spec 插了一行 "STO" 时其后面号比标签大 1（US3663095 Ex2 专利面29 = S30）。
+    # 所以面号一律按顺序数，对焦面号由 make_zmx.focus_resolved 从 key_* 反查（与 .zmx 同一套）。
     L = []; a = L.append
     a('RDM;LEN       "VERSION: 2026       LENS VERSION: 92       Creation Date: %s"'
       % datetime.date.today().strftime('%e-%b-%Y').strip())
@@ -192,14 +193,14 @@ def build(spec, emb, title, gmode):
 
     # 变焦镜头：结构里写全了所有可变间隔，逐个进 ZOO THI；不写 OAL 解（各变焦位置守恒和不同）
     zoom = bool(zx.get('zoom'))
-    fc, fc2 = (None, None) if zoom else (zx.get('focus'), zx.get('focus2'))
+    from make_zmx import focus_resolved
+    rfc, rfc2, _ = focus_resolved(zx, emb, quiet=True)
+    fc, fc2 = (None, None) if zoom else (rfc, rfc2)
     kb = fc and fc['key_before']; kb2 = fc2 and fc2['key_before']
     warn = []
     missing = []
     varsurf = {}
-    _si_last[0] = 0
-    for s in surfs:
-        sidx = _si(s)                      # 每个面都要过一遍，非整数面号（STO/CG1）才编得对
+    for sidx, s in enumerate(surfs, 1):    # sidx = 真实面号（S 行序号）
         R = 0.0 if s['R'] in (None, 0, 'inf') else float(s['R'])
         D = s['D']
         if isinstance(D, str):
@@ -275,14 +276,18 @@ def build(spec, emb, title, gmode):
     # 既没有解也不进 ZOO THI，四个结构里会被一直钉在 ∞ 态的值上 —— 像面跟着跑掉。
     # 链式三段（key_last，如 US11768360B2 的 D14/D20/D22）也要写 OAL：对焦间隔设成变量以后，
     # 没有这条解 CODE V 优化时守恒和不保持、全长漂移（.zmx 那边是 TOLE 14 在面22，同一条约束）。
+    # 面号按顺序数（旧版按 i 标签计数，US5315441A 的 STO、US3663095 的插入光阑都编错过）。
+    sno = list(range(1, len(surfs) + 1))
+    from make_zmx import nested_focus_sum
     for f in (fc, fc2):
         if (not f or noaal or 'var_after' not in f or 'sum' not in f
                 or not (f.get('key_after') or f.get('key_last'))): continue
         va, vb = int(f['var_after']), int(f['var_before'])
         solved.append(va)
-        tot = f['sum'] + sum(float(x['D']) for x in surfs
+        tot = f['sum'] + sum(float(x['D']) for x, n in zip(surfs, sno)
                              if isinstance(x['D'], (int, float))
-                             and f['var_before'] < _si(x) < f['var_after'])
+                             and f['var_before'] < n < f['var_after']) \
+            + nested_focus_sum(f, (fc, fc2))
         a('THI   S%d OAL S%d..%d %s' % (va, vb, va + 1, num(round(tot, 6))))
 
     # ---- 多重结构 ----
@@ -339,13 +344,6 @@ def build(spec, emb, title, gmode):
     a('GO')
     build.missing = missing
     return L, warn
-
-
-_si_last = [0]
-def _si(s):
-    try: _si_last[0] = int(s['i'])
-    except (TypeError, ValueError): _si_last[0] += 1
-    return _si_last[0]
 
 
 def main():

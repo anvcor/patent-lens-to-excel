@@ -20,7 +20,9 @@ def main():
     zx = spec['zmx']
     sn = int(fit['surface'])
     key = None
-    for f in (zx.get('focus'), zx.get('focus2')):
+    # MCE 里的面号是真实面号；spec 里的 var_before 可能还是专利标签（插了光阑就差 1）→ 按 key 反查
+    from make_zmx import focus_resolved
+    for f in focus_resolved(zx, spec['embodiments'][0], quiet=True)[:2]:
         if f and int(f.get('var_before', -1)) == sn:
             key = f['key_before']
     if key is None:

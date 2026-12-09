@@ -245,6 +245,64 @@ def merit_contrast(fy, wv, ncfg, freq=80.0, rings=3, arms=6, fw=None, effl=None,
     return out
 
 
+def nested_focus_sum(f, groups):
+    """位置解长度里要补的「嵌套对焦组」守恒和。
+
+    f 的位置解长度 = f.sum + (var_before, var_after) 之间全部**定值**厚度。若另一对焦组 g 的
+    var_before/var_after 都严格落在这段里面，g 的两个间隔是变量（D 为字符串，不进定值求和），
+    但它们的和 g.sum 恒定 → 补上。只部分重叠（一端在里、一端在外）时总长本身不守恒，报错停下。"""
+    if not f or 'var_after' not in f: return 0.0
+    vb, va = f['var_before'], f['var_after']
+    tot = 0.0
+    for g in groups:
+        if not g or g is f or 'var_after' not in g or 'sum' not in g: continue
+        ins = [vb < g[k] < va for k in ('var_before', 'var_after')]
+        if all(ins): tot += g['sum']
+        elif any(ins):
+            raise SystemExit('对焦组 %s..%s 与 %s..%s 部分重叠，位置解长度不守恒，spec 的 focus/focus2 需检查'
+                             % (vb, va, g['var_before'], g['var_after']))
+    return tot
+
+
+def key_surf(emb):
+    """可变间隔名 → 它所在面的**真实面号**（.zmx 的 SURF k = .seq 的第 k 个 S：物面后第 1 面 = 1，
+    光阑、盖板都占一号，按顺序数）。
+
+    ★ 不能拿面上的 i 标签当面号：专利没给光阑编号、spec 里插了一行 "STO"（US3663095 Ex2：
+    R19=R20=∞ 的间隙里放光阑）时，其后每个面的真实面号都比标签大 1 —— 专利面29 是面30。"""
+    out = {}
+    for k, s in enumerate([s for s in emb['surfaces'] if s['i'] != 'IMG'], 1):
+        if isinstance(s['D'], str): out.setdefault(s['D'], k)
+    return out
+
+
+def focus_resolved(zx, emb, quiet=False):
+    """zmx.focus / focus2 / mce_extra 的副本，var_before / var_after / var 一律换成真实面号。
+
+    以 key_* 为准（它是面数据里的变量名，不会因为插光阑而错位）：var_before = key_before 所在面，
+    var_after = key_after（链式三段则 key_last）所在面；没有 key 的保留原值。
+    spec 里手写的数与之不同就提示（旧 spec 常按专利标签写，插了光阑就差 1）。"""
+    ks = key_surf(emb)
+    notes = []
+    def fix(f, tag):
+        if not f: return f
+        f = dict(f)
+        for vk, kk in (('var_before', ('key_before',)), ('var_after', ('key_after', 'key_last'))):
+            key = next((f[k] for k in kk if f.get(k)), None)
+            if key in ks:
+                if f.get(vk) not in (None, 0) and int(f[vk]) != ks[key]:
+                    notes.append('%s.%s %s → %d（%s 所在的真实面号）' % (tag, vk, f[vk], ks[key], key))
+                f[vk] = ks[key]
+        return f
+    fc, fc2 = fix(zx.get('focus'), 'focus'), fix(zx.get('focus2'), 'focus2')
+    mx = [fix({'var_before': e.get('var'), 'key_before': e.get('key')}, 'mce_extra') for e in zx.get('mce_extra') or []]
+    mx = [dict(e, var=m['var_before']) for e, m in zip(zx.get('mce_extra') or [], mx)]
+    if notes and not quiet and not getattr(focus_resolved, '_said', None) == notes:
+        focus_resolved._said = notes
+        print('  ⚠ 对焦面号按真实面号改写（光阑/插入面使面号与专利标签错位）：' + '；'.join(notes))
+    return fc, fc2, mx
+
+
 def focus_vars(spec, emb):
     """评价函数配套的变量：**对焦间隔**（逐结构 MCE THIC 置 Variable，∞ 结构也开 = 无穷远重新对焦）。
 
@@ -325,13 +383,15 @@ def build(spec, emb, catalog, asph_mode='auto', merit=True, freq=80.0):
     # 变焦镜头：结构里写全了所有可变间隔（lensmath.zoom_configs），不用位置解 ——
     # 每个变焦位置的守恒和不同，TOLE 的长度进不了 MCE。每个可变间隔都逐结构进 MCE 的 THIC。
     zoom = bool(zx.get('zoom'))
-    fc = {} if zoom else (zx.get('focus') or {})
+    # 面号一律用真实面号（key_surf），不用 spec 里手写的 var_*、也不用面上的 i 标签
+    rfc, rfc2, rmx = focus_resolved(zx, emb)
+    fc = {} if zoom else (rfc or {})
     kb, ka = fc.get('key_before'), fc.get('key_after')
     # 链式三段浮动（d_a + d_b + d_c = const，如本篇适马 105 微距：G2 与絞り各自移动）：
     # 第三段 key_last 的 DISZ = 守恒和 − 前两段，位置解随后会覆盖它。
     kl = fc.get('key_last')
     # 第二个对焦群（双浮动对焦，如索尼 135GM）。没有就是 None，行为与以前完全一致。
-    fc2 = None if zoom else zx.get('focus2')
+    fc2 = None if zoom else rfc2
     kb2, ka2 = (fc2['key_before'], fc2.get('key_after')) if fc2 else (None, None)
     cfgs = zx['configs']
     surfs = [s for s in emb['surfaces'] if s['i'] != 'IMG']
@@ -476,15 +536,18 @@ def build(spec, emb, catalog, asph_mode='auto', merit=True, freq=80.0):
     a('  DISZ INFINITY'); a('  DIAM 0 0 0 0 1 ""')
     a('  POPS 0 0 0 0 0 0 0 0 1 1 1 1 0 0 0 0')
     # 位置解长度 = var_before 面 到 var_after 面 之间全部厚度之和（含两端）
+    # 另一个对焦组整个嵌在这段里（US5315441A：focus D2/D20，focus2 D11/D17 在中间）时，
+    # 它的两个间隔是变量、不在上面的定值求和里，但和守恒 → 要加上它的 sum（nested_focus_sum）。
     def _poslen(f_):
-        return f_['sum'] + sum(float(s['D']) for s in surfs
+        return f_['sum'] + sum(float(s['D']) for k, s in enumerate(surfs, 1)
                                if isinstance(s['D'], (int, float))
-                               and f_['var_before'] < _idx(s) < f_['var_after'])
+                               and f_['var_before'] < k < f_['var_after']) \
+            + nested_focus_sum(f_, (fc, fc2))
     poslen = _poslen(fc) if fc.get('var_after') and 'sum' in fc else None
     poslen2 = _poslen(fc2) if fc2 and fc2.get('var_after') else None   # 链式三段：focus2 无 var_after
     varsurf = {}                                   # 可变间隔名 → 所在面号（变焦时逐个进 MCE）
     for k, s in enumerate(surfs, 1):
-        i = _idx(s); key = str(s['i'])
+        i = k; key = str(s['i'])                   # i = 真实面号；key = 专利标签（查非球面用）
         A = asp.get(key)
         a('SURF %d' % k)
         ty = atype.get(key, 'STANDARD') if A else 'STANDARD'
@@ -643,7 +706,7 @@ def build(spec, emb, catalog, asph_mode='auto', merit=True, freq=80.0):
     # 链式三段浮动（如适马 85 Art / JP2018-5099 実施例4）：三个可变间隔互不成对，
     # 位置解只能钉住其中一个，剩下的第三个必须自己进 MCE。
     # zmx.mce_extra = [{"var": 27, "key": "d27"}, ...]
-    for ex in zx.get('mce_extra', []):
+    for ex in rmx:
         for i, c0 in enumerate(cfgs, 1):
             a('THIC  %2d   %d %s %d 0 0 1 1 1 0 0'
               % (ex['var'], i, num(float(c0[ex['key']]), '%.10G'), 1 if ex['key'] in fv else 0))
@@ -680,17 +743,6 @@ def build(spec, emb, catalog, asph_mode='auto', merit=True, freq=80.0):
     #   只在 MFE 段里有 CONF），写在 MCE 后面会被读成评价函数末尾多出来的一个 CONF 操作数
     #   （用户 _OPT.zmx 2931 个操作数，旧写法读出 2932）。
     return ('\r\n'.join(L) + '\r\n').encode('latin-1', 'replace')
-
-def _idx(s):
-    try: return int(s['i'])
-    except (TypeError, ValueError): return {'STO': None}.get(s['i'], None) or _idx.last
-_idx.last = 0
-def idx_of(surfs):
-    n = 0
-    for s in surfs:
-        try: n = int(s['i'])
-        except (TypeError, ValueError): n += 1
-        s['_i'] = n
 
 def _read_zmx(path):
     raw = open(path, 'rb').read()
@@ -870,9 +922,6 @@ def main():
     a=ap.parse_args()
     spec=json.load(open(a.spec,encoding='utf-8'))
     emb=spec['embodiments'][a.emb]
-    idx_of(emb['surfaces'])
-    global _idx
-    _idx = lambda s: s['_i']
     pf=dict(emb.get('general',[])).get('f (mm)', 0)
     # 交付默认只出目录玻璃版（用户 2026-09：「只需要输出一个 catalog zmx 和 seq」）；
     # 模型玻璃版要的时候加 --modelglass。
