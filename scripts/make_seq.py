@@ -234,7 +234,9 @@ def build(spec, emb, title, gmode):
                 g = ' ' + model_glass(s['nd'], s['vd'])          # 模型玻璃
         a('S     %s %s%s' % (num(R), num(D), g))
         phi = (s.get('extra') or {}).get('有効径 φi')
-        if phi: a('  CIR %s' % num(round(phi / 2.0, 6)))
+        # 光阑面不写固定 CIR（用户 2026-11-18：光阑面口径别固定）。孔径由 FNO/ZOO FNO 定，
+        # CODE V 按 F 数给光阑默认口径；固定 CIR 取各结构最大值会让 MTF 网格边缘光线不被挡住而报错。
+        if phi and not (s.get('stop') or s['i'] == 'STO'): a('  CIR %s' % num(round(phi / 2.0, 6)))
         if s.get('stop') or s['i'] == 'STO': a('  STO')
         if s.get('doe'):
             # 衍射面：CODE V DOE，旋转对称相位多项式。HCO Cj = r^(2j) 的 OPD 系数(mm)，
