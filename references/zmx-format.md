@@ -84,7 +84,8 @@ THIC  10   3 1.300000000000E+00 …
    |---|---|---|
    | `LTTL` | 0 | 结构标题（取字符串，格式略不同：值的位置写 `"标题"`） |
    | `THIC` | 面号 | **该面的厚度/间隔** —— 变倍的可变间隔、对焦的物距（面号 0）全靠它 |
-   | `APER` | 0 | 当前孔径类型下的系统孔径值（Paraxial Working F/# 时 = 该结构的工作 F 数，对焦镜头逐结构不同） |
+   | `SATP` | 0 | **逐结构切换系统孔径类型**（覆盖文件头 `FNUM`/`ENPD`/`FLOA`）：`0`=EPD、`1`=Image Space F/#、`2`=Object Space NA、`3`=Float By Stop Size、`4`=Paraxial Working F/#、`5`=Object Cone Angle。常见多重写法：头部 `FNUM v 0` + ∞ 结构 `SATP=1` + 有限物距结构 `SATP=4` + 逐结构 `APER`（`make_zmx.py --satp` / `seq2zmx.py --satp` 均已支持） |
+   | `APER` | 0 | 当前孔径类型下的系统孔径值（`SATP=4` Paraxial Working F/# 时 = 该结构的工作 F 数，对焦镜头逐结构不同） |
    | `GLSS` | 面号 | 该面的玻璃 |
    | `CRVT` | 面号 | 该面的曲率 |
    | `PRAM` | 面号 | 该面的某个参数 |

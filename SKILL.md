@@ -858,6 +858,7 @@ infinite conjugates are used … even if the lens is not used at infinite conjug
 - **Paraxial Working F/#** = 1/(2 n tan θ)，θ = **所用共轭下**的近轴边缘光线像方角（手册 15.37）。
 - 状态栏 **WFNO** = 1/(2 n sin θ) 的**实光线**工作 F 数，**计入渐晕系数**（所以轴上视场留着 VCY 会把它抬高）。
 - MCE 的 **`APER`** = 当前孔径类型下的值 —— 类型是 Paraxial Working F/# 时，`APER` 就是该结构的工作 F 数。
+- **多重结构 `SATP` 写法（2026-12 新增支持）**：允许在 MCE 中用 **`SATP 0 <结构> <0..5>`** 逐结构切换系统孔径类型，典型写法是头部 `FNUM <F> 0` + ∞ 结构 `SATP=1`（Image Space F/#）+ 有限物距结构 `SATP=4`（Paraxial Working F/#）+ 逐结构 `APER`（与全结构 `FNUM <F> 1 + APER` 在物理光瞳上完全等价）。`make_zmx.py`（`verify()` 与 `--satp` / `zmx.satp_mode`）、`seq2zmx.py`（`--satp`）及 `zapi_vigfit.ps1`（逐结构打印当前 `ApertureType`）均已兼容。
 
 **CODE V 的 `FNO` 天生就是这个量**（LensSystemSetupRM p.27–29：*"adjusts EPD to keep f_ratio satisfied"*，
 `NAO = n·sin(atan(EPD/2L))`、`NA = NAO/RED`、`FNO = 1/(2NA)`，即所用共轭下的近轴工作 F 数），

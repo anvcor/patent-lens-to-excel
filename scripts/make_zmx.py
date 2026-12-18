@@ -378,7 +378,7 @@ def wfno_cfg(spec, emb, with_stop=False, with_beta=False):
     return (wf, ss) if with_stop else wf
 
 
-def build(spec, emb, catalog, asph_mode='auto', merit=True, freq=80.0):
+def build(spec, emb, catalog, asph_mode='auto', merit=True, freq=80.0, satp_mode=False):
     zx = spec['zmx']
     # 变焦镜头：结构里写全了所有可变间隔（lensmath.zoom_configs），不用位置解 ——
     # 每个变焦位置的守恒和不同，TOLE 的长度进不了 MCE。每个可变间隔都逐结构进 MCE 的 THIC。
@@ -494,7 +494,21 @@ def build(spec, emb, catalog, asph_mode='auto', merit=True, freq=80.0):
     #   状态栏 WFNO 9.149（真值 ≈4.13）。也不再写 ENPD：用户要求统一走近轴工作 F 数。
     # 逐结构的值由「物理光阑固定」算出（见 vignet.aperture_cfg），∞ 结构恰好等于专利 F 数。
     wf = wfno_cfg(spec, emb)
-    a('FNUM %s 1' % num(round(wf[0], 6)))
+    # 多重 SATP 写法（--satp 或 zmx.satp_mode / zmx.satp_cfg）：
+    # ∞ 结构写 SATP=1（Image Space F/#）、有限共轭结构写 SATP=4（Paraxial Working F/#），
+    # 头部 FNUM 第 2 位跟结构 1 保持一致（0=ImgF# / 1=PWFN）。默认仍写全结构 FNUM v 1 + APER。
+    use_satp = bool(satp_mode or zx.get('satp_mode') or zx.get('satp_cfg'))
+    satp_vals = None
+    if use_satp and len(cfgs) > 1:
+        scfg = zx.get('satp_cfg')
+        if isinstance(scfg, list) and len(scfg) == len(cfgs):
+            satp_vals = [int(x) for x in scfg]
+        elif isinstance(scfg, dict):
+            satp_vals = [int(scfg.get(c0['name'], 1 if str(c0['d0']).upper().startswith('INF') else 4)) for c0 in cfgs]
+        else:
+            satp_vals = [1 if str(c0['d0']).upper().startswith('INF') else 4 for c0 in cfgs]
+    fnum_flag = 0 if (satp_vals and satp_vals[0] == 1) else 1
+    a('FNUM %s %d' % (num(round(wf[0], 6)), fnum_flag))
     a('ENVD 20 1 0'); a('GFAC 0 0')
     if catalog and vendors: a('GCAT ' + ' '.join(vendors) + ' ')
     # RAIM 第 2 位 = Ray Aiming：0=Off / 1=Paraxial / 2=Real（官方样例实证，见 SKILL）。
@@ -717,6 +731,9 @@ def build(spec, emb, catalog, asph_mode='auto', merit=True, freq=80.0):
     # 操作数第 1 个参数是**视场号**（不是面号），第 2 个是结构号。
     # APER 在 Paraxial Working F/# 下就是该结构的近轴工作 F 数 —— 逐结构不同，与渐晕无关，总是要写。
     if len(cfgs) > 1:
+        if satp_vals:
+            for i, sv in enumerate(satp_vals, 1):
+                a('SATP   0   %d %s 0 0 0 1 1 1 0 0' % (i, num(float(sv), '%.12E')))
         for i, v in enumerate(wf, 1):
             a('APER   0   %d %s 0 0 0 1 1 1 0 0' % (i, num(round(v, 6), '%.6G')))
     # ===== 逐结构视场值：YFIE（zmx.fields_cfg = {结构名: [视场值…]}，Zemax 顺序由大到小）=====
@@ -751,7 +768,7 @@ def _read_zmx(path):
 
 def verify(path, patent_f, expect_stop=None):
     txt = _read_zmx(path).splitlines()
-    S=[]; cur=None; mce={}; names=[]; aper={}; fnum=None
+    S=[]; cur=None; mce={}; names=[]; aper={}; satp={}; fnum=None; enpd=None
     for ln in txt:
         t = ln.strip()
         if t.startswith('SURF '): cur={'c':0.,'d':0.,'nd':None,'stop':False,'tole':None}; S.append(cur)
@@ -780,8 +797,12 @@ def verify(path, patent_f, expect_stop=None):
             q=t.split(); mce.setdefault(int(q[1]),{})[int(q[2])]=float(q[3])
         if t.startswith('APER'):
             q=t.split(); aper[int(q[2])]=float(q[3])
+        if t.startswith('SATP'):
+            q=t.split(); satp[int(q[2])]=int(round(float(q[3])))
         if t.startswith('FNUM '):
             q=t.split(); fnum=(float(q[1]), int(q[2]) if len(q)>2 else 0)
+        if t.startswith('ENPD '):
+            q=t.split(); enpd=float(q[1])
     body=S[1:-1]
     n=1.; y=1.; u=0.
     for k,s in enumerate(body):
@@ -814,17 +835,31 @@ def verify(path, patent_f, expect_stop=None):
               % ([i for i, _ in xa], sorted({n for _, n in xa}),
                  '  ★ 面%s 的 XDAT 条数不对' % bad if bad else '  (= 2 + 10 项，正确)'))
     print('  自校验: 反解析 EFL=%.4f (专利 %.2f)  结构=%s' % (-1/u, patent_f, names))
-    # ---- 孔径：逐结构由 APER（近轴工作 F 数）反推光阑近轴半径，与孔径模型逐结构比对 ----
+    # ---- 孔径：逐结构由 SATP + APER 反推光阑近轴半径，与孔径模型逐结构比对 ----
+    satp_names = {0: 'EPD', 1: 'Image Space F/#', 2: 'Object Space NA',
+                  3: 'Float By Stop Size', 4: 'Paraxial Working F/#', 5: 'Object Cone Angle'}
+    def_satp = (4 if fnum[1] == 1 else 1) if fnum else (0 if enpd is not None else 3)
     if fnum:
-        print('  自校验: 孔径类型 %s  值 %.4f' % ({0: 'Image Space F/#', 1: 'Paraxial Working F/#'}
-                                                .get(fnum[1], '?%d' % fnum[1]), fnum[0]))
-    if fnum and fnum[1] == 1:
+        print('  自校验: 孔径类型 %s  值 %.4f%s'
+              % ({0: 'Image Space F/#', 1: 'Paraxial Working F/#'}.get(fnum[1], '?%d' % fnum[1]),
+                 fnum[0],
+                 ('  [MCE SATP=%s]' % [satp.get(i, def_satp) for i in range(1, max(len(names), len(satp), 1)+1)]) if satp else ''))
+    if (fnum and fnum[1] == 1) or satp:
         rows = cfg_paraxial(path)
         semis = []
         for ci, r in enumerate(rows, 1):
-            F = aper.get(ci, fnum[0]) if len(rows) > 1 else fnum[0]
-            semis.append(abs(r['ystop']) / (abs(r['u_img']) * 2 * F))   # 光阑半径 = |y_stop|·(1/2F)/|u'|
-        spread = (max(semis) - min(semis)) / max(semis)
+            st_ci = satp.get(ci, def_satp)
+            F = aper.get(ci, fnum[0] if fnum else (enpd or 0.0)) if len(rows) > 1 else (fnum[0] if fnum else (enpd or 0.0))
+            if st_ci == 4:      # Paraxial Working F/#
+                semis.append(abs(r['ystop']) / (abs(r['u_img']) * 2 * F))
+            elif st_ci == 1:    # Image Space F/# (EFL_inf / EPD)
+                epd_ci = abs(r['efl_inf']) / F
+                semis.append(abs(r['ystop_inf']) * (epd_ci / 2.0))
+            elif st_ci == 0:    # Entrance Pupil Diameter
+                semis.append(abs(r['ystop_inf']) * (F / 2.0))
+            else:
+                semis.append(abs(r['ystop']) / (abs(r['u_img']) * 2 * F) if F else 0.0)
+        spread = (max(semis) - min(semis)) / max(semis) if max(semis) > 0 else 0.0
         if expect_stop and len(expect_stop) == len(semis):
             dev = max(abs(x - y) / y for x, y in zip(semis, expect_stop))
             if dev < 5e-4:
@@ -836,8 +871,9 @@ def verify(path, patent_f, expect_stop=None):
         else:
             verdict = ('(各结构不同，最大差 %.2f%% —— 专利近距 F 数表明镜头会收光圈时属正常；'
                        '没有孔径模型可对照)' % (100*spread))
-        print('  自校验: 各结构 APER=%s → 光阑近轴半径 %s  %s'
-              % ([round(aper.get(i, fnum[0]), 3) for i in range(1, len(rows)+1)],
+        print('  自校验: 各结构 APER=%s%s → 光阑近轴半径 %s  %s'
+              % ([round(aper.get(i, fnum[0] if fnum else 0.0), 3) for i in range(1, len(rows)+1)],
+                 (' SATP=%s' % [satp_names.get(satp.get(i, def_satp), str(satp.get(i, def_satp))) for i in range(1, len(rows)+1)]) if satp else '',
                  [round(v, 4) for v in semis], verdict))
 
 
@@ -902,7 +938,7 @@ def cfg_paraxial(path):
         else:
             ys, u = _ya, ua
             beta = 0.0
-        out.append({'obj': o if fin else None, 'ystop': ys[ks], 'u_img': u, 'beta': beta,
+        out.append({'obj': o if fin else None, 'ystop': ys[ks], 'ystop_inf': _ya[ks], 'u_img': u, 'beta': beta,
                     'efl_inf': -1.0/ua})
     return out
 
@@ -919,15 +955,21 @@ def main():
     ap.add_argument('--mf-freq', type=float, default=80.0, help='评价函数的空间频率 lp/mm（默认 80）')
     ap.add_argument('--modelglass', action='store_true',
                     help='另外再出一份模型玻璃版 <o>_modelglass.zmx（默认只出目录版）')
+    ap.add_argument('--satp', action='store_true',
+                    help='多重结构写 SATP：∞ 结构按 Image Space F/# (1)，有限共轭结构按 Paraxial Working F/# (4)')
     a=ap.parse_args()
     spec=json.load(open(a.spec,encoding='utf-8'))
     emb=spec['embodiments'][a.emb]
     pf=dict(emb.get('general',[])).get('f (mm)', 0)
+    # 防止误传完整 .zmx 文件名导致写出 ..._catalog.zmx_catalog.zmx
+    out_prefix = re.sub(r'_(?:catalog|modelglass)\.zmx$', '', a.o, flags=re.IGNORECASE)
+    if out_prefix.lower().endswith('.zmx'):
+        out_prefix = out_prefix[:-4]
     # 交付默认只出目录玻璃版（用户 2026-09：「只需要输出一个 catalog zmx 和 seq」）；
     # 模型玻璃版要的时候加 --modelglass。
     for cat,tag in ((True,'catalog'),) + (((False,'modelglass'),) if a.modelglass else ()):
-        p='%s_%s.zmx'%(a.o,tag)
-        open(p,'wb').write(build(spec,emb,cat,a.asph_type,not a.no_merit,a.mf_freq))
+        p='%s_%s.zmx'%(out_prefix,tag)
+        open(p,'wb').write(build(spec,emb,cat,a.asph_type,not a.no_merit,a.mf_freq,satp_mode=a.satp))
         print(p); verify(p, pf, wfno_cfg(spec, emb, with_stop=True)[1])
 
 if __name__=='__main__':

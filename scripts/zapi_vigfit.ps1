@@ -25,6 +25,13 @@ param([Parameter(Mandatory=$true)][string]$File,
       [switch]$CheckOnly,
       [switch]$NoSetVig)
 $ErrorActionPreference = "Stop"
+# 跨进程互斥锁：OpticStudio 仅允许单 ZOS-API 实例，并行 Subagent 调用自动排队等待
+$__zosMutex = New-Object System.Threading.Mutex($false, "Global\Antigravity_ZOSAPI_SingleInstance")
+$__zosHasLock = $false
+try {
+  try { $__zosHasLock = $__zosMutex.WaitOne(600000) } catch [System.Threading.AbandonedMutexException] { $__zosHasLock = $true }
+  if (-not $__zosHasLock) { Write-Error "等待 ZOS-API 互斥锁超时 (10 min)"; exit 3 }
+  $app = $null
 Add-Type -Path "$ZOS\ZOSAPI_NetHelper.dll"
 $null = [ZOSAPI_NetHelper.ZOSAPI_Initializer]::Initialize($ZOS)
 Add-Type -Path "$ZOS\ZOSAPI_Interfaces.dll"
@@ -70,7 +77,7 @@ for ($c = 1; $c -le $ncfg; $c++) {
   if ($MCE.NumberOfConfigurations -ge 1) { $null = $MCE.SetCurrentConfiguration($c) }
   $snap[$c] = @(); for ($fi = 1; $fi -le $nfld; $fi++) { $fd = $FLD.GetField($fi); $snap[$c] += ,@($fd.VDX, $fd.VDY, $fd.VCX, $fd.VCY) }
 }
-"cfg  APER     PWFN     WFNO     EPD      PMAG      TOTR      adjustments / residual"
+"cfg  TYPE     APER     PWFN     WFNO     EPD      PMAG      TOTR      adjustments / residual"
 for ($c = 1; $c -le $ncfg; $c++) {
   if ($MCE.NumberOfConfigurations -ge 1) { $null = $MCE.SetCurrentConfiguration($c) }
   for ($fi = 1; $fi -le $nfld; $fi++) {
@@ -115,6 +122,12 @@ for ($c = 1; $c -le $ncfg; $c++) {
     $cfgv += ,@([math]::Round($fd.VDX,4), [math]::Round($fd.VDY,4), [math]::Round($fd.VCX,4), [math]::Round($fd.VCY,4))
   }
   $all += ,$cfgv
+  $atRaw = [string]$sys.SystemData.Aperture.ApertureType
+  $atMap = @{
+    "EntrancePupilDiameter" = "EPD"; "ImageSpaceFNum" = "ImgF#"; "ObjectSpaceNA" = "ObjNA";
+    "FloatByStopSize" = "Float"; "ParaxialWorkingFNum" = "PWFN"; "ObjectConeAngle" = "Cone"
+  }
+  $atTag = if ($atMap.ContainsKey($atRaw)) { $atMap[$atRaw] } else { $atRaw }
   $av = $sys.SystemData.Aperture.ApertureValue
   $pb = $MFE.GetOperandValue($T::PARB, $img, $pw, 0,0,0,1,0,0)
   $pc = $MFE.GetOperandValue($T::PARC, $img, $pw, 0,0,0,1,0,0)
@@ -123,11 +136,15 @@ for ($c = 1; $c -le $ncfg; $c++) {
   $epd  = $MFE.GetOperandValue($T::EPDI, 0, 0, 0,0,0,0,0,0)
   $pmag = $MFE.GetOperandValue($T::PMAG, 0, $pw, 0,0,0,0,0,0)
   $totr = $MFE.GetOperandValue($T::TOTR, 0, 0, 0,0,0,0,0,0)
-  "{0,-4} {1,-8:F4} {2,-8:F4} {3,-8:F4} {4,-8:F4} {5,-9:F5} {6,-9:F3} {7}" -f $c,$av,$pwfn,$wfno,$epd,$pmag,$totr,($(if ($log.Count) { $log -join "  " } else { "all +-1 rays pass" }))
+  "{0,-4} {1,-8} {2,-8:F4} {3,-8:F4} {4,-8:F4} {5,-8:F4} {6,-9:F5} {7,-9:F3} {8}" -f $c,$atTag,$av,$pwfn,$wfno,$epd,$pmag,$totr,($(if ($log.Count) { $log -join "  " } else { "all +-1 rays pass" }))
 }
 if ($Out) {
   $obj = @{ file = (Resolve-Path $File).Path; step = $Step; fields = $nfld; configs = $ncfg; vig = $all }
   ($obj | ConvertTo-Json -Depth 6) | Out-File -Encoding utf8 $Out
   "wrote $Out"
 }
-$app.CloseApplication()
+} finally {
+  if ($app -ne $null) { try { $app.CloseApplication() } catch {} }
+  if ($__zosHasLock) { try { $__zosMutex.ReleaseMutex() } catch {} }
+  $__zosMutex.Dispose()
+}

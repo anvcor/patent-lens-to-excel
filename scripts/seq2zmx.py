@@ -287,8 +287,13 @@ def build(seq, args):
     a('NOTE 1 ""')
     a('PFIL 0 0 0'); a('LANG 0'); a('UNIT MM X W X CM MR CPMM')
     # FNO（CODE V）= 近轴工作 F 数 = Zemax Paraxial Working F/#（FNUM 第 2 字段 1）；EPD → ENPD
+    # --satp：多结构时 ∞ 组态写 SATP=1（Image Space F/#）、有限物距组态写 SATP=4（Paraxial Working F/#）
+    s0_list = [float(x) for x in zoo['THI S0']] if 'THI S0' in zoo else [S[0]['thi']]*nz
+    use_satp = bool(getattr(args, 'satp', False) and nz > 1 and 'FNO' in hdr)
+    satp_vals = [1 if s0_list[c-1] > 1e9 else 4 for c in range(1, nz+1)] if use_satp else None
     if 'FNO' in hdr:
-        a('FNUM %s 1' % num(float(hdr['FNO'])))
+        fnum_flag = 0 if (satp_vals and satp_vals[0] == 1) else 1
+        a('FNUM %s %d' % (num(float(hdr['FNO'])), fnum_flag))
     elif 'EPD' in hdr:
         a('ENPD %s' % num(float(hdr['EPD'])))
     else:
@@ -424,6 +429,9 @@ def build(seq, args):
                 if all(abs(x) < 1e-12 for x in vals): continue
                 for c in range(1, nz+1): a(ml(op, n_, c, vals[c-1]))
         if 'FNO' in hdr:
+            if satp_vals:
+                for c in range(1, nz+1):
+                    a(ml('SATP', 0, c, float(satp_vals[c-1])))
             # 两边都是「所用共轭下的近轴工作 F 数」，逐结构搬（下面再做 sin/tan 换算）。
             # 没有 ZOO FNO = 每个位置工作 F 数都等于头部 FNO，也要逐结构铺 —— 否则近距结构没法单独换算
             fz = zoo.get('FNO') or [hdr['FNO']]*nz
@@ -482,6 +490,7 @@ if __name__ == '__main__':
     ap.add_argument('--reverse-fields', action='store_true', help='视场倒成 Zemax 习惯（最大视场在前）')
     ap.add_argument('--raim', type=int, default=2, help='Ray Aiming 0=Off 1=Paraxial 2=Real（默认 2）')
     ap.add_argument('--no-clap', action='store_true', help='CIR 只写 DIAM，不写挡光的 CLAP')
+    ap.add_argument('--satp', action='store_true', help='多结构写 MCE SATP（∞ 组态 1=Image Space F/#，有限物距组态 4=Paraxial Working F/#）')
     ap.add_argument('--yri', help='seq 是角度视场 YAN 时，导出成实像高视场 FTYP 3：给原 catalog.zmx 路径（推荐，照它的'
                     '专利 Y′ 视场），或最大像高（按像高等分），或逗号分隔的每个视场像高。lens-bench 用像高口径（2026-11-18）')
     args = ap.parse_args()
