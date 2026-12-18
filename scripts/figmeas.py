@@ -35,8 +35,52 @@ def read_pgm(path):
 
 
 
-def crop_rotate(src, crop, rotate, dst):
-    """等价于 `convert src [-crop WxH+X+Y +repage] [-rotate deg] dst`（纯 Pillow 实现）。"""
+def estimate_axis_tilt(im, thr=170, max_deg=3.0):
+    """估计断面图光轴倾角（度，返回需要施加的逆时针 PIL 旋转角，使光轴变水平）。
+    做法：先在原图水平方向做 1D 腐蚀（保留连续水平线段 ≥7 px，滤掉镜片弧线与文字），
+    再在图像中带 (15%..85% 高度) 内对候选角度搜索单行水平投影最大值（粗扫 0.10° + 细扫 0.02°）。"""
+    import numpy as np
+    from PIL import Image
+    w, h = im.size
+    scale = min(1.0, 1400.0 / max(1, w))
+    sm = im.resize((max(64, int(w * scale)), max(64, int(h * scale))), Image.BILINEAR) if scale < 1.0 else im
+    sw, sh = sm.size
+    y0, y1 = int(sh * 0.15), int(sh * 0.85)
+
+    def score(ang):
+        rot = sm.rotate(ang, resample=Image.BILINEAR, expand=False, fillcolor=255)
+        arr = (np.asarray(rot)[y0:y1, :] < thr)
+        # 水平方向 7 px 连续段检测（只留真正的长水平点划线，剔除镜片弧面与文字笔画）
+        if arr.shape[1] >= 9:
+            cs = np.cumsum(arr.astype(np.int32), axis=1)
+            horiz = (cs[:, 7:] - cs[:, :-7]) >= 6
+            row_sums = horiz.sum(axis=1)
+        else:
+            row_sums = arr.sum(axis=1)
+        if len(row_sums) >= 3:
+            s3 = row_sums[:-2] + row_sums[1:-1] + row_sums[2:]
+            return int(s3.max())
+        return int(row_sums.max())
+
+    best_a, best_s = 0.0, score(0.0)
+    k = int(round(max_deg / 0.1))
+    for i in range(-k, k + 1):
+        a = round(i * 0.1, 2)
+        s = score(a)
+        if s > best_s:
+            best_s, best_a = s, a
+    c0 = best_a
+    for i in range(-6, 7):
+        a = round(c0 + i * 0.02, 3)
+        s = score(a)
+        if s > best_s:
+            best_s, best_a = s, a
+    return best_a
+
+
+def crop_rotate(src, crop, rotate, dst, deskew=False, deskew_thr=170, deskew_min=0.15):
+    """等价于 `convert src [-crop WxH+X+Y +repage] [-rotate deg] dst`（纯 Pillow 实现）。
+    支持浮点 rotate（顺时针为正）及可选 --deskew 自动亚度去斜。"""
     from PIL import Image
     im = Image.open(src).convert('L')
     if crop:
@@ -45,11 +89,18 @@ def crop_rotate(src, crop, rotate, dst):
         x, y = (int(v) for v in off.split('+'))
         im = im.crop((x, y, min(x + w, im.width), min(y + h, im.height)))
     if rotate:
-        r = int(rotate) % 360
-        if r == 90:    im = im.transpose(Image.ROTATE_270)   # IM 的 +90 是顺时针
-        elif r == 180: im = im.transpose(Image.ROTATE_180)
-        elif r == 270: im = im.transpose(Image.ROTATE_90)
-        elif r:        im = im.rotate(-r, expand=True, fillcolor=255)
+        rf = float(rotate) % 360.0
+        if abs(rf - 90.0) < 1e-6:    im = im.transpose(Image.ROTATE_270)   # IM 的 +90 是顺时针
+        elif abs(rf - 180.0) < 1e-6: im = im.transpose(Image.ROTATE_180)
+        elif abs(rf - 270.0) < 1e-6: im = im.transpose(Image.ROTATE_90)
+        elif abs(rf) > 1e-6:         im = im.rotate(-rf, resample=Image.BICUBIC, expand=True, fillcolor=255)
+    if deskew:
+        ang = estimate_axis_tilt(im, thr=deskew_thr)
+        if abs(ang) >= deskew_min:
+            im = im.rotate(ang, resample=Image.BICUBIC, expand=False, fillcolor=255)
+            print('自动去斜 (--deskew): 检测到倾角 %+.2f°，已纠偏' % (-ang))
+        else:
+            print('自动去斜 (--deskew): 倾角 %+.2f° (< %.2f°)，无需旋转' % (-ang, deskew_min))
     im.save(dst)
     return im.width, im.height, im.tobytes()
 

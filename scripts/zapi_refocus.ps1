@@ -19,6 +19,13 @@ param([Parameter(Mandatory=$true)][string]$File,
       [double]$Scan = 0.2,
       [string]$ZOS = "E:\ANSYS Inc\v242\Zemax OpticStudio")
 $ErrorActionPreference = "Stop"
+# 跨进程互斥锁：OpticStudio 仅允许单 ZOS-API 实例，并行 Subagent 调用自动排队等待
+$__zosMutex = New-Object System.Threading.Mutex($false, "Global\Antigravity_ZOSAPI_SingleInstance")
+$__zosHasLock = $false
+try {
+  try { $__zosHasLock = $__zosMutex.WaitOne(600000) } catch [System.Threading.AbandonedMutexException] { $__zosHasLock = $true }
+  if (-not $__zosHasLock) { Write-Error "等待 ZOS-API 互斥锁超时 (10 min)"; exit 3 }
+  $app = $null
 Add-Type -Path "$ZOS\ZOSAPI_NetHelper.dll"
 $null = [ZOSAPI_NetHelper.ZOSAPI_Initializer]::Initialize($ZOS)
 Add-Type -Path "$ZOS\ZOSAPI_Interfaces.dll"
@@ -131,4 +138,8 @@ if ($Out -ne "") {
   [IO.File]::WriteAllText([IO.Path]::GetFullPath((Join-Path (Get-Location) $Out)), $js, (New-Object Text.UTF8Encoding $false))
   "wrote $Out"
 }
-$app.CloseApplication()
+} finally {
+  if ($app -ne $null) { try { $app.CloseApplication() } catch {} }
+  if ($__zosHasLock) { try { $__zosMutex.ReleaseMutex() } catch {} }
+  $__zosMutex.Dispose()
+}

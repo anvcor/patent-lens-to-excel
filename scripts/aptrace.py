@@ -13,7 +13,8 @@
 做法（确定性，不依赖连通域）：
   对每个面，从 r=--start 起以 --step 步长沿 z = z_vertex + sag(r)（含非球面项）外走，
   在图上 ±--rad 像素窗口里找墨迹；连续缺 --gap 毫米就停，最后一个有墨迹的 r 就是该面画到的半径。
-  只在**光轴的一侧**扫（默认下半平面）：标注引出线基本都在上方，下半干净。
+  支持 --side both（默认：上下双侧同时扫描并取 min 自动剔除单侧标注引出线 * / L1 / d16；
+  仍完全兼容 --side lower / --side upper 单侧模式）。
 
 用法：
   python3 aptrace.py in.pdf 41 spec.matched.cg.json -o spec.fig.json \
@@ -70,11 +71,15 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('pdf'); ap.add_argument('page', type=int); ap.add_argument('spec')
     ap.add_argument('-o', required=True); ap.add_argument('--emb', type=int, default=0)
-    ap.add_argument('--crop'); ap.add_argument('--rotate', type=int, default=0)
+    ap.add_argument('--crop'); ap.add_argument('--rotate', type=float, default=0.0,
+                    help='旋转角度（度，顺时针为正，支持小数微调）')
+    ap.add_argument('--deskew', action='store_true',
+                    help='自动检测并纠正老专利扫描件光轴倾斜（|倾角|≥0.15° 时自动亚度旋转）')
     ap.add_argument('--dpi', type=int, default=600)
     ap.add_argument('--pxmm', type=float); ap.add_argument('--x0', type=float)
     ap.add_argument('--axis', type=int)
-    ap.add_argument('--side', choices=('lower', 'upper'), default='lower')
+    ap.add_argument('--side', choices=('both', 'lower', 'upper'), default='both',
+                    help='扫描侧：both=上下双侧融合取 min 自动拒标注引出线（默认）；lower/upper=单侧')
     ap.add_argument('--clip', default='', help="分区截断底边，如 '1010:735,999999:606'")
     ap.add_argument('--rmax', type=float, default=60.0, help='最大扫描半径(mm)；超长焦前片要调大')
     ap.add_argument('--start', type=float, default=3.0, help='起扫半径(mm)，避开光轴线')
@@ -92,12 +97,30 @@ def main():
     S = build(spec, emb)
     R, D, N, ids, z, zimg = geom(emb, spec)
 
+    # 超大 MediaBox 防 OOM 护栏（如 2560x3300 pt 的 USPTO 位图 PDF 跑 600dpi 会生成 586MB PGM）
+    try:
+        import pymupdf
+        _doc = pymupdf.open(a.pdf)
+        _rw = float(_doc[a.page - 1].rect.width)
+        _est_w = _rw * a.dpi / 72.0
+        _doc.close()
+        if _est_w > 12000:
+            _rec = max(72, int(round((5100.0 * 72.0 / _rw) / 10.0) * 10))
+            sys.exit(f'安全中断：第 {a.page} 页 MediaBox 宽 {_rw:.0f} pt，--dpi {a.dpi} 将生成约 {_est_w:.0f}px 宽图像易 OOM；'
+                     f'请改用 --dpi {_rec}')
+    except ImportError:
+        pass
+
     td = tempfile.mkdtemp()
     atexit.register(shutil.rmtree, td, ignore_errors=True)   # 每次约 50 MB 的 PGM，不删会在 Temp 越堆越多
-    subprocess.run('pdftoppm -r %d -gray -f %d -l %d %s %s/p'
-                   % (a.dpi, a.page, a.page, a.pdf, td), shell=True, check=True)
+    pdftoppm = shutil.which('pdftoppm') or r'E:\Download\Workbuddy_Cache\tools\poppler\Library\bin\pdftoppm.exe'
+    if not os.path.exists(pdftoppm):
+        pdftoppm = 'pdftoppm'
+    subprocess.run([pdftoppm, '-r', str(a.dpi), '-gray', '-f', str(a.page), '-l', str(a.page),
+                    a.pdf, os.path.join(td, 'p')], check=True)
     src = [f for f in os.listdir(td) if f.endswith('.pgm')][0]
-    W, H, px = crop_rotate('%s/%s' % (td, src), a.crop, a.rotate, '%s/f.pgm' % td)
+    W, H, px = crop_rotate(os.path.join(td, src), a.crop, a.rotate, os.path.join(td, 'f.pgm'),
+                           deskew=a.deskew, deskew_thr=a.thr)
     dark = [[px[y * W + x] < a.thr for x in range(W)] for y in range(H)]
     axis = a.axis if a.axis is not None else max(range(H), key=lambda y: sum(dark[y]))
 
@@ -109,8 +132,8 @@ def main():
         if not cal: sys.exit('标定失败：交点太少，检查 --crop / --rotate / --dpi\n'
                              '（小幅断面图在 150dpi 下 r=1.5mm 只有 4 个像素，务必上 600dpi）')
         pxmm, x0, _rmm, npair, res = cal
-        print('标定（各面顶点最小二乘）: %.4f px/mm  面1顶点 x=%.1f  匹配 %d 个交点  最大残差 %.1f px'
-              % (pxmm, x0, npair, res))
+        print('标定（各面顶点最小二乘）: %.4f px/mm  面1顶点 x=%.1f  光轴行 y=%d  匹配 %d 个交点  最大残差 %.1f px'
+              % (pxmm, x0, axis, npair, res))
 
     rules = []
     for part in filter(None, a.clip.split(',')):
@@ -120,36 +143,64 @@ def main():
         for xs, yl in rules:
             if x < xs: return yl
         return H
-    sgn = 1 if a.side == 'lower' else -1
-    def ink(fx, fy):
+    def ink(fx, fy, sgn):
         xi, yi = int(round(fx)), int(round(fy))
         for dy in range(-a.rad, a.rad + 1):
             for dx in range(-a.rad, a.rad + 1):
                 x, y = xi + dx, yi + dy
-                if 0 <= x < W and 0 <= y < H and y < ylim(x) and dark[y][x]: return True
+                if 0 <= x < W and 0 <= y < H:
+                    if sgn > 0 and y >= ylim(x): continue
+                    if dark[y][x]: return True
         return False
-
-    print('面     量到半径   φ(减余量后)   备注')
-    out = {}
-    for s in S:
-        if s['stop']: continue
+    def trace_one(s, sgn):
         rmax, gap, r = 0.0, 0.0, a.start
         while r < a.rmax:
             g = sag(s, r)
             if g is None: break                     # 球面走到 r=|R| 就没有面型了
-            if ink(x0 + (s['z'] + g) * pxmm, axis + sgn * r * pxmm):
+            if ink(x0 + (s['z'] + g) * pxmm, axis + sgn * r * pxmm, sgn):
                 rmax, gap = r, 0.0
             else:
                 gap += a.step
                 if gap > a.gap: break
             r += a.step
+        return rmax
+
+    print('面     量到半径   φ(减余量后)   备注  [mode=%s]' % a.side)
+    out = {}
+    n_denoise = 0
+    for s in S:
+        if s['stop']: continue
+        notes = []
+        if a.side == 'both':
+            r_lo = trace_one(s, 1)
+            r_up = trace_one(s, -1)
+            if r_lo > 0 and r_up > 0:
+                r_sm, r_bg = (r_lo, r_up) if r_lo <= r_up else (r_up, r_lo)
+                if r_sm <= a.start + 0.50 and r_bg >= a.start + 3.0:
+                    # 某一侧在起扫处即断线而另一侧连续扫出大弧，取完整侧并提示
+                    rmax = r_bg
+                    notes.append('⚠ 单侧起扫断线(L=%.2f,U=%.2f→取完整侧)' % (r_lo, r_up))
+                else:
+                    rmax = r_sm
+                    if r_bg - r_sm > 0.50:
+                        n_denoise += 1
+                        notes.append('双侧去噪(L=%.2f,U=%.2f→min)' % (r_lo, r_up))
+            elif r_lo > 0:
+                rmax = r_lo; notes.append('仅下侧命中')
+            elif r_up > 0:
+                rmax = r_up; notes.append('仅上侧命中')
+            else:
+                rmax = 0.0
+        else:
+            rmax = trace_one(s, 1 if a.side == 'lower' else -1)
         if rmax <= 0: print('  面%-4s 没扫到墨迹（检查 --crop/--side/--clip）' % s['i']); continue
-        note = ''
         if s['R'] and rmax > 0.90 * abs(s['R']):
-            note = '★ r/|R|=%.2f 接近半球，实物不可能磨到这里' % (rmax / abs(s['R']))
+            notes.append('★ r/|R|=%.2f 接近半球，实物不可能磨到这里' % (rmax / abs(s['R'])))
         phi = round(2 * (rmax - a.edge), 3)
         out[str(s['i'])] = phi
-        print('  面%-4s %8.2f   φ%-8.2f  %s' % (s['i'], rmax, phi, note))
+        print('  面%-4s %8.2f   φ%-8.2f  %s' % (s['i'], rmax, phi, ' ; '.join(notes)))
+    if a.side == 'both' and n_denoise:
+        print('双侧融合共自动剔除 %d 个面的单侧引出线/标注干扰' % n_denoise)
 
     ip = a.img_phi or 2 * float((spec.get('zmx') or {}).get('max_y') or 0)
     for q in emb['surfaces']:

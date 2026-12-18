@@ -936,8 +936,12 @@ def main():
             b, o = beta(x)
             if o: tab.append((x, abs(b)))
         tab.sort(key=lambda t: t[1])
-        print('\n== 对焦位置解 (对焦组 面%d〜面%d, %s+%s = %.4f 恒定) ==' % (vb + 1, va, kb, ka, tot))
-        print('  %-12s d0=∞          %s=%.4f %s=%.4f  β=0' % (st, kb, d0v, ka, tot - d0v))
+        if va is None or ka is None or tot is None:   # 整组前伸（key_after 为空）：只动 kb，总长变
+            print('\n== 对焦位置解 (整组前伸 面%d 起, 只动 %s，总长变) ==' % (vb + 1, kb))
+            print('  %-12s d0=∞          %s=%.4f  β=0' % (st, kb, d0v))
+        else:
+            print('\n== 对焦位置解 (对焦组 面%d〜面%d, %s+%s = %.4f 恒定) ==' % (vb + 1, va, kb, ka, tot))
+            print('  %-12s d0=∞          %s=%.4f %s=%.4f  β=0' % (st, kb, d0v, ka, tot - d0v))
         cfgs = [{'name': st, 'd0': 'INFINITY', kb: d0v}]
 
         def d13_for(m):
